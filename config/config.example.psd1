@@ -4,7 +4,7 @@
       name         = "SF-PROD-192.168.1.30"
       mvip         = "192.168.1.30"
       username     = "admin"
-      password     = "admin"
+      password     = ""
       }
   }
   Namespaces = @{
@@ -35,4 +35,3 @@
     }
   }
 }
-

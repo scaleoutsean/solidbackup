@@ -1,0 +1,9 @@
+# Bash example for an S3-compatible Rustic repository. Set these in your shell
+# or a private copy. Supply credentials through your environment or secret store.
+# export RUSTIC_REPOSITORY=opendal:s3
+# export RUSTIC_REPO_OPT_ENDPOINT=https://s3.example.com
+# export RUSTIC_REPO_OPT_BUCKET=backupbucket
+# export RUSTIC_REPO_OPT_REGION=us-east-1
+# export RUSTIC_REPO_OPT_ROOT=/solidbackup
+# export RUSTIC_PASSWORD_FILE=/path/to/private/repository-password
+# The OpenDAL S3 backend can read AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.

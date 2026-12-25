@@ -16,9 +16,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Adjust for your directory layout and desired configuration; basically we apply
-#   all SolidBackup-created JSON configuration files against their Ansible playbooks
-[array]$logins = (Get-Item ansible/01*.json).Name
-foreach ($l in $logins) { ansible-playbook ansible/01-iscsi-login.yaml -e @$l -e "login=yes"}
-[array]$mounts = (Get-Item ansible/02*.json).Name
-foreach ($m in $mounts) { ansible-playbook ansible/02-fs-mount.yaml -e @$m -e "state=mounted"}
+$ErrorActionPreference = "Stop"
+$ansibleDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'ansible'
+
+foreach ($job in (Get-ChildItem -LiteralPath $ansibleDir -Filter '01-iscsi-login-*.json' -File)) {
+    ansible-playbook (Join-Path $ansibleDir '01-iscsi-login.yaml') --extra-vars "@$($job.FullName)" --extra-vars 'login=yes'
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible iSCSI login failed for $($job.Name) (exit $LASTEXITCODE)"
+    }
+}
+
+foreach ($job in (Get-ChildItem -LiteralPath $ansibleDir -Filter '02-posix-mount-*.json' -File)) {
+    ansible-playbook (Join-Path $ansibleDir '02-fs-mount.yaml') --extra-vars "@$($job.FullName)" --extra-vars 'state=mounted'
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible mount failed for $($job.Name) (exit $LASTEXITCODE)"
+    }
+}

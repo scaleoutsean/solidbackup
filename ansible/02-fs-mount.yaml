@@ -1,25 +1,25 @@
 - name: Posix mount or unmount
   hosts: localhost
-  gather_facts: False
-  become: yes
-  collections:
-    - ansible.posix
+  gather_facts: false
+  become: true
 
   vars:
-    src: "/dev/disk/by-path/ip-10.128.56.50:3260-iscsi-iqn.2010-01.com.solidfire:nfgj.vol109.156-lun-0"
     state: "mounted"
-    path: "/mnt/155"
     fstype: "ext4"
     opts: "ro"
-    ansible_sudo_pass: "p@ssw0rd"
 
   tasks:
+    - name: Wait for the iSCSI device to appear
+      ansible.builtin.wait_for:
+        path: "{{ src }}"
+        timeout: 30
+      when: state in ['mounted', 'ephemeral'] and not ansible_check_mode
 
-  - name: 'Posix Mount'
-    ansible.posix.mount:
-      src: '{{ src }}'
-      path: '{{ path }}'
-      state: '{{ state }}'
-      fstype: '{{ fstype }}'
-      backup: no
-      opts: '{{ opts }}'
+    - name: Posix mount
+      ansible.posix.mount:
+        src: "{{ src | default(omit) }}"
+        path: "{{ path | mandatory }}"
+        state: "{{ state }}"
+        fstype: "{{ fstype }}"
+        backup: false
+        opts: "{{ opts }}"

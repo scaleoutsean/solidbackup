@@ -2,7 +2,7 @@
 
 # Original author: @scaleoutSean
 #
-# Copyright (c) 2021 NetApp, Inc. All Rights Reserved.
+# Copyright (c) 2026. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License"); you may
 # not use this file except in compliance with the License. You may obtain
@@ -28,8 +28,7 @@ $global:Job        = $null
 $FsTypeOk = @("ext2","ext3","ext4","xfs")
 # Where to mount Target (Clone) volumes for File backup
 $MountRoot= "/mnt/"
-# Used as full path to backup command
-$restic   = "/home/sean/bin/restic"
+$AnsibleDir = Join-Path $PSScriptRoot 'ansible'
 
 # SolidFire credentials are read from config.psd1 here; replace with other mechanism if you don't want to have them hard-coded in config.psd1
 [SolidFire.Core.Objects.SFConnection]$prod = (Connect-SFCluster $configfile.Backends.prod.mvip -username $configfile.Backends.prod.username -password $configfile.Backends.prod.password)
@@ -46,11 +45,14 @@ function GetSbIscsiIqn {
     Start-Sleep 1
 
     try { $TgtName = (Get-SFVolume -VolumeId $j.TgtId -SFConnection $prod).Name
+        if ([string]::IsNullOrWhiteSpace($TgtName)) {
+            throw "SolidFire returned no volume name"
+        }
         Write-Log -Level DEBUG -Message "Volume Name for TgtId {0} is {1}" -Arguments $j.TgtId, $TgtName
         [string]$TgtIqn = "iqn.2010-01.com.solidfire:" + $SfClusterId + "." + $TgtName + "." + $j.TgtId
         Write-Log -Level DEBUG -Message "Device Name for TgtId {0} is {1}" -Arguments $j.TgtId, $TgtIqn
     } catch {
-        Write-Log -Level ERROR -Message "Volume Id {0} cannot be found, returning null" -Arguments $j.TgtId
+        throw "Cannot resolve iSCSI target for volume $($j.TgtId): $_"
     }
     $TgtDevByPath = "/dev/disk/by-path/ip-" + $SfSvip + ":3260-iscsi-" + $TgtIqn + "-lun-0"
     Write-Log -Level DEBUG -Message "Target Device by Path w/o Partition: {0}" -Arguments $TgtDevByPath
@@ -67,16 +69,19 @@ function ConnectSbIscsiDevice {
          [string]$TgtIqn
     )
 
-    Write-Log -Level INFO -Message "Connecting to TgtId {0}" -Argument $TgtId
+    Write-Log -Level INFO -Message "Connecting to TgtId {0}" -Arguments $TgtId
     $SbIscsiParams   = [PSCustomObject]@{
-            login  = 'yes'
+            login  = $true
             target = $TgtIqn
     }
-    $IscsiLoginFile = "01-iscsi-login-" + $TgtId + ".json"
-    $SbIscsiParams | ConvertTo-JSON | Out-File ansible/$IscsiLoginFile
-     
-    Write-Log -Level INFO -Message "Running Ansible to login to obtained IQN {0}" -Arguments $SbIqn
-    ansible-playbook 01-iscsi-login.yaml -e "login=yes" -e "@$IscsiLoginFile"
+    $IscsiLoginFile = Join-Path $AnsibleDir "01-iscsi-login-$TgtId.json"
+    $SbIscsiParams | ConvertTo-JSON | Out-File -LiteralPath $IscsiLoginFile
+
+    Write-Log -Level INFO -Message "Running Ansible to log in to IQN {0}" -Arguments $TgtIqn
+    ansible-playbook (Join-Path $AnsibleDir '01-iscsi-login.yaml') --extra-vars "@$IscsiLoginFile"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible iSCSI login failed for volume $TgtId (exit $LASTEXITCODE)"
+    }
 }
 
 function NewSbFsMount {
@@ -86,7 +91,7 @@ function NewSbFsMount {
          [Parameter(Mandatory=$true, Position=1)]
          [int64]$TgtId,
          [Parameter(Mandatory=$true, Position=2)]
-         [int64]$Part,
+         [ValidateRange(0, [int]::MaxValue)][int64]$Part,
          [Parameter(Mandatory=$true, Position=3)]
          [string]$FsType,
          [Parameter(Mandatory=$true, Position=4)]
@@ -96,33 +101,13 @@ function NewSbFsMount {
     )
 
     Write-Log -Level DEBUG -Message "Device by Path w/o Partition: {0}" -Arguments $TgtDevByPath
-    if ($Part -eq 0) {
-        Write-Log -Level DEBUG -Message "Partition {0} specified for TgtId {1} - appending partition suffix to device" -Arguments $Part, $TgtId
-        Write-Log -Level DEBUG -Message "Added partition {0} to device-by-path" -Arguments $Part
-        Write-Log -Level DEBUG -Message "Device by Path without Partition: {0}" -Arguments $TgtDevbyPath
-    } elseif ($Part -eq 1) {
+    if ($Part -gt 0) {
         $TgtDevByPath = $TgtDevByPath + "-part" + $Part
-    } else {
-        Write-Log -Level DEBUG -Message "No partition specified for TgtId {0}, retaining Disk-By-Path value w/o partition" -Arguments $TgtId
     }
     Write-Log -Level INFO -Message "Mount: Disk-by-Path: {0}, Target Id: {1}, Partition: {2}, FS: {3}" -Arguments $TgtDevByPath, $TgtId, $Part, $FsType
     if ($FsTypeOk -contains $FsType) {
         Write-Log -Level INFO -Message "Supported filesystem type {0} specified" -Arguments $FsType
         $MountPath = $MountRoot + [String]$SrcId
-        Write-Log -Level INFO -Message "Checking if mount path {0} exists" -Arguments $MountPath
-        if (!(Test-Path $MountPath)) {
-            try {
-                Write-Log -Level INFO -Message "Directory {0} is missing; attempt to create it" -Arguments $MountPath
-                $command = "New-Item -ItemType Directory -Path $MountRoot -Name $SrcId"
-                Write-Log -Level INFO -Message "Command is {0}" -Arguments $command
-                sudo pwsh -Command $command
-            } catch  [system.exception] {
-                Write-Host  "Error: " $_.Exception.Message
-                Write-Error -Message "Mount path is missing, but cannot be created"
-            }
-        }
-        Write-Log -Level INFO -Message "Using mountpath {0}" -Arguments $MountPath
-        Start-Sleep 1
         $FsMountParams  = [PSCustomObject]@{
             opts  = 'ro'
             state = 'mounted'
@@ -130,14 +115,11 @@ function NewSbFsMount {
             fstype= $FsType
             path  = $MountPath
         }
-        $PosixMountFile = "02-posix-mount-" + [string]$SrcId + ".json"
-        $FsMountParams | ConvertTo-JSON | Out-File ansible/$PosixMountFile
-        Try {
-            Write-Log -Level DEBUG -Message "Running Ansible POSIX mount with: state mounted, TgtId {0}, FStype {1} and TgtDevByPath {2}"  -Arguments $TgtId,$FsType, $TgtDevByPath
-            ansible-playbook 02-fs-mount.yaml --extra-vars "@$PosixMountFile"
-            Start-Sleep 1
-        } Catch {
-            Write-Log -Level WARNING -Message "Ansible POSIX mount may have failed - please check Ansible log"
+        $PosixMountFile = Join-Path $AnsibleDir "02-posix-mount-$SrcId.json"
+        $FsMountParams | ConvertTo-JSON | Out-File -LiteralPath $PosixMountFile
+        ansible-playbook (Join-Path $AnsibleDir '02-fs-mount.yaml') --extra-vars "@$PosixMountFile"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Ansible mount failed for volume $TgtId (exit $LASTEXITCODE)"
         }
     } else {
         Write-Log -Level WARNING -Message "Skipping Mount Attempt: unknown or unsupported filesystem type {0} specified for TgtId {1}" -Arguments $FsType, $TgtId
@@ -146,17 +128,13 @@ function NewSbFsMount {
 }
 
 function NewSbBackupConfig {
-    if (Test-Path .\restic-image-backup.sh) { 
-        $null = Remove-Item "restic-image-backup.sh"
-    }
-    if (Test-Path .\backup.txt) { 
-        $null = Remove-Item "backup.txt"
-    }
-    # File for (1) simple Bash based backup script and (2) all stand-alone Restic backup commands
-    New-Item "restic-image-backup.sh"
-    New-Item "backup.txt"
-    Add-Content .\restic-image-backup.sh "#!/bin/bash"
-    Add-Content .\restic-image-backup.sh "source config/r.rc"
+    Set-Content -LiteralPath ./rustic-backup.sh -Value @('#!/bin/bash', 'set -euo pipefail')
+    Set-Content -LiteralPath ./backup.txt -Value '' -NoNewline
+}
+
+function ConvertToSbBashLiteral {
+    param ([string]$Value)
+    return "'" + $Value.Replace("'", "'\''") + "'"
 }
 
 function NewSbBackupCommand {
@@ -174,24 +152,19 @@ function NewSbBackupCommand {
          [Parameter(Mandatory=$true, Position=5)]
          [string]$BkpType
     )
-    if ($BkpType.ToLower() -eq "image") {
-        $imgcmd1 = "sudo dd if=$TgtDevByPath bs=256kB status=none | gzip | "
-        $imgcmd2 = "$restic --json --verbose backup --tag src-id-$SrcId --tag tgt-id-$TgtId "
-        $imgcmd3 = "--stdin --stdin-filename "
-        $imgcmd4 = $TgtIqn.Split(":",2)[1] + ".gz"
-        $bkpcmd  = $imgcmd1 + $imgcmd2 + $imgcmd3 + $imgcmd4
-    } elseif ($BkpType.ToLower() -eq "file") {
-        $bkpcmd  = $restic + " --json --verbose backup --tag src-id-" + $SrcId + " " + "--tag tgt-id-" + $TgtId + " -e lost+found " + "/mnt/" + $SrcId
+    $backup = "rustic backup --json --tag src-id-$SrcId --tag tgt-id-$TgtId"
+    if ($BkpType -eq "image") {
+        $device = ConvertToSbBashLiteral $TgtDevByPath
+        $filename = ConvertToSbBashLiteral ($TgtIqn.Split(":", 2)[1] + ".gz")
+        $bkpcmd = "sudo dd if=$device bs=256kB status=none | gzip | $backup --stdin-filename $filename -"
+    } elseif ($BkpType -eq "file") {
+        $path = ConvertToSbBashLiteral (Join-Path $MountRoot $SrcId)
+        $bkpcmd = "$backup --glob '!lost+found' -- $path"
     } else {
         Write-Error -Message "Unknown backup type specified: $BkpType"
     }
-    try { 
-        Add-Content .\restic-image-backup.sh $bkpcmd
-        Add-Content .\backup.txt $bkpcmd
-    } catch [system.exception] {
-        Write-Host  "Error: " $_.Exception.Message
-        Write-Error -Message "Cannot write to backup script files"
-    }
+    Add-Content -LiteralPath ./rustic-backup.sh -Value $bkpcmd
+    Add-Content -LiteralPath ./backup.txt -Value $bkpcmd
 }
 
 function GetSbConfig {
@@ -240,9 +213,5 @@ foreach ($j in $Job) {
     }
     Write-Host "Step 4: write out individual backup job commands" -ForegroundColor Green 
     Start-Sleep 1
-    try {
-        NewSbBackupCommand -SrcId $j.SrcId -TgtId $j.TgtId -Part $j.Part -TgtIqn $j.TgtIqn -TgtDevByPath $j.TgtDevByPath -BkpType $j.BkpType
-    } catch [system.exception] {
-	Write-Host  "Error: " $_.Exception.Message
-    }
+    NewSbBackupCommand -SrcId $j.SrcId -TgtId $j.TgtId -Part $j.Part -TgtIqn $j.TgtIqn -TgtDevByPath $j.TgtDevByPath -BkpType $j.BkpType
 }
