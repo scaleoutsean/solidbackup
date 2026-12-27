@@ -1,0 +1,24 @@
+services:
+  browser:
+    environment:
+      BROWSER_ALLOWED_HOSTS: "localhost,127.0.0.1,::1,${CADDY_DOMAIN:?Set CADDY_DOMAIN}"
+
+  caddy:
+    image: caddy:2
+    environment:
+      CADDY_DOMAIN: ${CADDY_DOMAIN:?Set CADDY_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_AUTH_FILE:-./caddy-auth.conf}:/etc/caddy/auth.conf:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - browser
+
+volumes:
+  caddy-data:
+  caddy-config:

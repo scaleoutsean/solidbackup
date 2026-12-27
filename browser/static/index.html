@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SolidBackup Browser</title>
+  <style>
+    :root { color-scheme: light; --bg:#f4f6f9; --panel:#fff; --text:#192331; --muted:#586777; --line:#d5dde7; --accent:#175ea9; }
+    :root[data-theme=dark] { color-scheme:dark; --bg:#101820; --panel:#1b2835; --text:#edf3f9; --muted:#b3c2d2; --line:#3a4b5e; --accent:#8cc8ff; }
+    * { box-sizing:border-box; }
+    body { font:15px system-ui,sans-serif; margin:0; background:var(--bg); color:var(--text); }
+    main { max-width:1200px; margin:auto; padding:24px; }
+    header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+    h1 { margin:.2em 0; font-size:1.55rem; }
+    h2 { font-size:1.05rem; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:16px; margin:16px 0; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+    label { display:grid; gap:6px; flex:1; min-width:220px; }
+    select,button { font:inherit; border:1px solid var(--line); border-radius:5px; background:var(--panel); color:var(--text); padding:8px 11px; }
+    button { cursor:pointer; }
+    button:hover { border-color:var(--accent); }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .subtle { color:var(--muted); font-size:.9em; }
+    .clocks { font-size:.85em; line-height:1.6; }
+    .table-wrap { overflow:auto; }
+    table { width:100%; border-collapse:collapse; text-align:left; }
+    th,td { border-bottom:1px solid var(--line); padding:10px 8px; white-space:nowrap; }
+    th { color:var(--muted); font-size:.85em; }
+    td:first-child { white-space:normal; overflow-wrap:anywhere; width:45%; }
+    .link { border:0; padding:0; color:var(--accent); text-align:left; }
+    #error { color:#d94848; white-space:pre-wrap; }
+    dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; max-width:32rem; }
+    dialog::backdrop { background:#0009; }
+    .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>SolidBackup Browser</h1><div class="subtle">Read-only backup snapshots</div></div>
+    <div class="clocks"><div id="utc"></div><div id="local"></div></div>
+    <button id="theme" type="button">Switch theme</button>
+  </header>
+  <section class="panel">
+    <div class="toolbar">
+      <label>Snapshot <select id="snapshots"><option>Loading snapshots…</option></select></label>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+    <p id="snapshot-info" class="subtle"></p>
+    <div class="subtle">Last maintenance: <span id="last-maintenance">Unavailable</span> · Next scheduled maintenance: <span id="next-maintenance">Unavailable</span></div>
+  </section>
+  <section class="panel">
+    <div class="toolbar">
+      <button id="up" type="button">Up</button>
+      <strong id="path">/</strong>
+    </div>
+    <p id="status" role="status" class="subtle"></p>
+    <p id="error" role="alert"></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Type</th><th>Modified (local)</th><th>Size</th><th>Mode</th><th>Action</th></tr></thead>
+        <tbody id="entries"></tbody>
+      </table>
+    </div>
+  </section>
+  <p class="subtle">Downloads may fail if snapshots are removed during a transfer. Symlink targets are preserved in archives; inspect archives before extraction.</p>
+</main>
+<dialog id="confirm">
+  <h2>Download directory?</h2>
+  <p id="confirm-details"></p>
+  <p class="subtle">The displayed size is uncompressed. The archive is streamed; an interrupted download is incomplete.</p>
+  <div class="actions"><button id="cancel" type="button">Cancel</button><button id="accept" type="button">Download .tar.gz</button></div>
+</dialog>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const state = { snapshots: [], path: "", pending: null, request: 0 };
+  const formatTime = value => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  };
+  const clock = () => {
+    const now = new Date();
+    $("utc").textContent = `UTC: ${now.toISOString().replace("T", " ").slice(0, 19)} UTC`;
+    $("local").textContent = `Local: ${now.toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+  };
+  clock(); setInterval(clock, 1000);
+  const theme = localStorage.getItem("solidbackup-theme");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  $("theme").onclick = () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("solidbackup-theme", next);
+  };
+  function bytes(n) {
+    if (n === null) return "—";
+    const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let value = n, unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+    return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
+  }
+  function url(endpoint, path = state.path) {
+    const params = new URLSearchParams({ snapshot: $("snapshots").value, path });
+    return `/api/${endpoint}?${params}`;
+  }
+  async function get(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  }
+  function showError(error) { $("error").textContent = error.message; $("status").textContent = ""; }
+  async function refresh() {
+    $("error").textContent = "";
+    $("status").textContent = "Loading snapshots…";
+    try {
+      const data = await get("/api/overview");
+      state.snapshots = data.snapshots;
+      $("last-maintenance").textContent = data.last_maintenance ? `${formatTime(data.last_maintenance)} (operator supplied)` : "Unavailable";
+      $("next-maintenance").textContent = data.next_maintenance ? `${formatTime(data.next_maintenance)} (operator supplied)` : "Unavailable";
+      const previous = $("snapshots").value;
+      $("snapshots").replaceChildren();
+      for (const snap of data.snapshots) {
+        const option = document.createElement("option");
+        option.value = snap.id;
+        option.textContent = `${formatTime(snap.time)} · ${snap.host || "unknown host"} · ${snap.id.slice(0, 8)} · ${snap.tags || "no tags"}`;
+        $("snapshots").append(option);
+      }
+      if (data.snapshots.some(s => s.id === previous)) $("snapshots").value = previous;
+      else state.path = "";
+      if (data.snapshots.length) await browse();
+      else {
+        $("snapshots").append(new Option("No snapshots", ""));
+        $("entries").replaceChildren();
+        $("snapshot-info").textContent = "";
+        $("status").textContent = "No snapshots found.";
+      }
+    } catch (error) { showError(error); }
+  }
+  async function browse() {
+    const request = ++state.request;
+    $("error").textContent = "";
+    $("status").textContent = "Loading directory…";
+    $("entries").replaceChildren();
+    $("path").textContent = `/${state.path}`;
+    $("up").disabled = !state.path;
+    const snap = state.snapshots.find(s => s.id === $("snapshots").value);
+    $("snapshot-info").textContent = snap ? `Paths: ${snap.paths || "—"} · Label: ${snap.label || "—"} · Snapshot: ${snap.id}` : "";
+    try {
+      const entries = await get(url("list"));
+      if (request !== state.request) return;
+      entries.sort((a,b) => (a.kind === "dir" ? 0 : 1) - (b.kind === "dir" ? 0 : 1) || a.name.localeCompare(b.name));
+      for (const item of entries) {
+        const row = document.createElement("tr");
+        const name = document.createElement("td");
+        if (item.kind === "dir" && item.path !== null) {
+          const button = document.createElement("button");
+          button.className = "link"; button.textContent = item.name;
+          button.onclick = () => { state.path = item.path; browse(); };
+          name.append(button);
+        } else name.textContent = item.name;
+        row.append(name);
+        for (const text of [item.kind, item.modified ? formatTime(item.modified) : "—", bytes(item.size), item.mode || "—"]) {
+          const cell = document.createElement("td"); cell.textContent = text; row.append(cell);
+        }
+        const cell = document.createElement("td");
+        if ((item.kind === "file" || item.kind === "dir") && item.path !== null) {
+          const button = document.createElement("button"); button.textContent = "Download";
+          button.onclick = () => download(item); cell.append(button);
+        } else cell.textContent = "—";
+        row.append(cell); $("entries").append(row);
+      }
+      $("status").textContent = entries.length ? `${entries.length} entries` : "Empty directory.";
+    } catch (error) { if (request === state.request) showError(error); }
+  }
+  async function download(item) {
+    if (item.kind === "file") { window.location.href = url("download", item.path); return; }
+    const snapshot = $("snapshots").value;
+    const sizeUrl = url("size", item.path);
+    const downloadUrl = url("download", item.path);
+    $("error").textContent = "";
+    $("status").textContent = "Calculating directory size…";
+    try {
+      const result = await get(sizeUrl);
+      state.pending = downloadUrl;
+      $("confirm-details").textContent = `${item.name} (snapshot ${snapshot.slice(0, 8)}): ${bytes(result.bytes)} (${result.bytes.toLocaleString()} bytes), ${result.files.toLocaleString()} files.`;
+      $("status").textContent = "";
+      $("confirm").showModal();
+      $("cancel").focus();
+    } catch (error) { showError(error); }
+  }
+  $("cancel").onclick = () => { state.pending = null; $("confirm").close(); };
+  $("accept").onclick = () => { const target = state.pending; state.pending = null; $("confirm").close(); if (target) window.location.href = target; };
+  $("up").onclick = () => { state.path = state.path.split("/").slice(0, -1).join("/"); browse(); };
+  $("snapshots").onchange = () => { state.path = ""; browse(); };
+  $("refresh").onclick = refresh;
+  refresh();
+})();
+</script>
+</body>
+</html>

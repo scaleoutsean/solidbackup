@@ -1,0 +1,6 @@
+{$CADDY_DOMAIN} {
+	basic_auth {
+		import /etc/caddy/auth.conf
+	}
+	reverse_proxy browser:8080
+}

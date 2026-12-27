@@ -19,6 +19,7 @@
       - [SolidBackup first run](#solidbackup-first-run)
       - [SolidBackup subsequent runs](#solidbackup-subsequent-runs)
   - [Limitations](#limitations)
+  - [SolidRestore](#solidrestore)
   - [FAQs](#faqs)
     - [Doesn't this cloning take a ton of space or I/O](#doesnt-this-cloning-take-a-ton-of-space-or-io)
     - [What do I need to monitor in terms of SolidFire resources](#what-do-i-need-to-monitor-in-terms-of-solidfire-resources)
@@ -55,14 +56,16 @@
 
 ## What is SolidBackup
 
-It's an example of a data protection workflow for SolidFire storage.
+It's a practical example for data protection workflows and the API use for SolidFire clusters.
 
-If you have some PowerShell skills, SolidBackup makes it easy to:
+If you have basic PowerShell skills, SolidBackup makes it easy to:
 
 - copy SolidFire production volumes to SolidFire backup volumes on the same SolidFire cluster, and (optionally)
 - create ready-to-execute Ansible templates and backup job commands to back up cloned volumes to a destination of your choosing
 
-Currently SolidBackup consists of two sample scripts (one of which generates other scripts) that are meant to be used or referenced by DevOps folks who know what they're doing.
+Then, a Web-based, self-service recovery client (let's call it SolidRestore) with read-only access makes it easy for users to recover individual files and directories by simply downloading them directly from S3 (see below for more).
+
+SolidBackup consists of sample scripts (one of which generates other scripts) that are meant to be used or referenced by DevOps folks who know what they're doing.
 
 The first script (volume copy/clone script) can be used to update volumes that are backed up with [SimpleBackups' File Backup jobs](https://scaleoutsean.github.io/2023/09/03/simplebackup-with-solidbackup.html). Another way to put it: if you'd like to use SimpleBackups with SolidFire you can SolidBackup to freshen volumes, mount them and then call Web hooks of Simple Backups' jobs, which eliminates the need to install Simple Backups agent on generic production servers.
 
@@ -143,7 +146,7 @@ sudo dd if=/dev/disk/by-path/ip-192.168.103.30:3260-iscsi-iqn.2010-01.com.solidf
 rustic backup --json --tag src-id-400 --tag tgt-id-403 --glob '!lost+found' -- /mnt/400
 ```
 
-- Dismount Tgt volumes, and log out of iSCSI targets after you're done
+- Unmount Tgt volumes, and log out of iSCSI targets after you're done
 
 ### Demo videos
 
@@ -172,6 +175,9 @@ SolidSync and SolidBackup may be for you if at least one of the following is tru
 - Install Rustic with S3 support and put `rustic` on your `$PATH`. The commands here were tested with Rustic 0.12.0.
 - Install Ansible and run `ansible-galaxy collection install -r ansible/requirements.yml` from the repository root.
 - Modify SolidSync and and SolidBackup configuration files (below)
+
+For a read-only web interface to Rustic snapshots, see the optional
+[Backup Browser](browser/README.md).
 
 ## Configure
 
@@ -276,6 +282,23 @@ This list isn't complete because the scripts are obviously very basic and do ver
   - Only ext4 and XFS have been tested for File based backup and restore. ext2 and ext3 should work
   - SolidBackup needs to have few extra lines added to be able to work with partitions other than 0. NetApp Trident doesn't create partitions, and personally I don't create them for regular Linux clients either so this wasn't of big concern to me
   - There's no way to group a set of related of scripts by volume pair or otherwise. For example, if I wanted to put all Ansible scripts and backup jobs for all volumes from Namespace "accounting" (in config.psd1), or pack related scripts in 10 groups (one for all Src volumes that begin on 1, another for 2, etc.). This would be required by users who have many volumes and need to watch the number of volumes, for example
+
+## SolidRestore
+
+Use SolidRestore (in the `browser` directory) to conveniently recover data you need:
+
+![Self-Recovery Web client for Rustic](./images/solidbackup-self-recovery.png)
+
+By default, runs a docker container on your host, so - given that you must authenticate by loading restic configuration - there's no authentication in the browser. 
+
+SolidRestore on shared systems or as a long-running service needs a reverse proxy and additional authentication, which is explained in `browser/README.md`. 
+
+**Tips**:
+- restore from binary volume backup: only an entire backup can be downloaded - the same as with Rustic. Then you have to use something like `dd` to write it to a volume image of at least the same size as restored volume image.
+- restore a directory: directories can be downloaded to avoid downloading gazilion individual files. Container host (i.e. your own device) streams these from S3 to your Web browser. If you're not allowed to download these backups to client, don't do it.
+- restore individual file: you can do that the same way - select and Download.
+
+See [browser/README.md](/browser/README.md) for more.
 
 ## FAQs
 
