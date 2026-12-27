@@ -285,7 +285,7 @@ This list isn't complete because the scripts are obviously very basic and do ver
 
 ## SolidRestore
 
-Use SolidRestore (in the `browser` directory) to conveniently recover data you need:
+Use SolidRestore (find it in the `browser` directory) to conveniently recover data you need directly from a S3 backup repository:
 
 ![Self-Recovery Web client for Rustic](./images/solidbackup-self-recovery.png)
 
