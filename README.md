@@ -287,7 +287,7 @@ This list isn't complete because the scripts are obviously very basic and do ver
 
 Use SolidRestore (in the `browser` directory) to conveniently recover data you need:
 
-![Self-Recovery Web client for Rustic](/images/solidbackup-self-recovery.png)
+![Self-Recovery Web client for Rustic](./images/solidbackup-self-recovery.png)
 
 By default, runs a docker container on your host, so - given that you must authenticate by loading restic configuration - there's no authentication in the browser. 
 
