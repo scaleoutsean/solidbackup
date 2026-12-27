@@ -294,9 +294,9 @@ By default, runs a docker container on your host, so - given that you must authe
 SolidRestore on shared systems or as a long-running service needs a reverse proxy and additional authentication, which is explained in `browser/README.md`. 
 
 **Tips**:
-- restore from binary volume backup: only an entire backup can be downloaded - the same as with Rustic. Then you have to use something like `dd` to write it to a volume image of at least the same size as restored volume image.
+- restore a volume backup: the entire backup imiage has to be downloaded - the same as with Rustic. Then you have to use something like `dd` to write it to a volume image of at least the same size as restored volume image.
 - restore a directory: directories can be downloaded to avoid downloading gazilion individual files. Container host (i.e. your own device) streams these from S3 to your Web browser. If you're not allowed to download these backups to client, don't do it.
-- restore individual file: you can do that the same way - select and Download.
+- restore an individual file: you can do that the same way - select and Download.
 
 See [browser/README.md](/browser/README.md) for more.
 
