@@ -164,7 +164,7 @@ SolidSync and SolidBackup may be for you if at least one of the following is tru
 
 ## Install
 
-- Ubuntu 20.04 was used, but there are no known distribution or version dependencies
+- Ubuntu 26.04.1 was used, but there are no known distribution or version dependencies
 - Secure your VM
   - Protect the VM because intruder could get your storage credentials (you have the option to not store them on disk, but even so)
   - Close all incoming traffic except SSH from designated IPs
@@ -279,7 +279,7 @@ This list isn't complete because the scripts are obviously very basic and do ver
   - Needs to be rewritten one more time. SolidFire API rejects new volume copy jobs if the maximum number of concurrent asynchronous jobs has been reached, and there's no super-convenient way to deal with that, but regardless, SolidlSync code should be simpler and easier to understasnd
   - There's no smart way to handle failed CopyVolume jobs (e.g. do one retry). The good news is the script logs failed CopyVolume jobs to both console and log file, and also all clone jobs are logged in SolidFire, so you can simply watch out SolidFire Events (in SNMP, Splunk, ELK, etc.) and recheck SolidSync logs if you see any issues
 - SolidBackup
-  - Only ext4 and XFS have been tested for File based backup and restore. ext2 and ext3 should work
+  - Only ext4 and XFS have been tested for File based backup and restore. ext2 and ext3 should work since SolidBackup (or Rustic) don't do anything to filesystems
   - SolidBackup needs to have few extra lines added to be able to work with partitions other than 0. NetApp Trident doesn't create partitions, and personally I don't create them for regular Linux clients either so this wasn't of big concern to me
   - There's no way to group a set of related of scripts by volume pair or otherwise. For example, if I wanted to put all Ansible scripts and backup jobs for all volumes from Namespace "accounting" (in config.psd1), or pack related scripts in 10 groups (one for all Src volumes that begin on 1, another for 2, etc.). This would be required by users who have many volumes and need to watch the number of volumes, for example
 
@@ -287,7 +287,7 @@ This list isn't complete because the scripts are obviously very basic and do ver
 
 Use SolidRestore (in the `browser` directory) to conveniently recover data you need:
 
-![Self-Recovery Web client for Rustic](./images/solidbackup-self-recovery.png)
+![Self-Recovery Web client for Rustic](/images/solidbackup-self-recovery.png)
 
 By default, runs a docker container on your host, so - given that you must authenticate by loading restic configuration - there's no authentication in the browser. 
 
@@ -385,6 +385,8 @@ rustic restore d9de22f9 /tmp/image-restore
 ```
 
 The file restore copies the contents of `/mnt/400` to `/tmp/file-restore`. The image restore recovers the `.gz` file. Decompress and verify it before writing it to a spare block device of the same size.
+
+You can restore individual files or directories from SolidRestore as well (see above).
 
 ### How do I automate restores
 
