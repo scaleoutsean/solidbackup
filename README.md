@@ -289,7 +289,7 @@ Use SolidRestore (find it in the `browser` directory) to conveniently recover da
 
 ![Self-Recovery Web client for Rustic](./images/solidbackup-self-recovery.png)
 
-By default, runs a docker container on your host, so - given that you must authenticate by loading restic configuration - there's no authentication in the browser. 
+By default, runs a docker container on your host, so - given that you must authenticate by loading Rustic configuration - there's no authentication in the browser. 
 
 SolidRestore on shared systems or as a long-running service needs a reverse proxy and additional authentication, which is explained in `browser/README.md`. 
 
